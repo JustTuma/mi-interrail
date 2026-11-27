@@ -1,6 +1,33 @@
 // Cliente mínimo de la API de Gemini (Google AI Studio).
 // La clave la pone el usuario en Ajustes y se guarda solo en su móvil.
-import { getState } from '../store';
+import { getState, update } from '../store';
+
+/** Modelos de tu clave que sirven para generar texto. */
+export async function listModels(key: string): Promise<string[]> {
+  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': key } });
+  if (!res.ok) throw new GeminiError('No se pudo consultar la lista de modelos.');
+  const data = await res.json();
+  return (data.models ?? [])
+    .filter((m: { supportedGenerationMethods?: string[] }) => m.supportedGenerationMethods?.includes('generateContent'))
+    .map((m: { name: string }) => m.name.replace(/^models\//, ''));
+}
+
+/** Elige el mejor modelo rápido de uso general (Flash estable y lo más nuevo posible). */
+export function pickModel(names: string[]): string | null {
+  const usable = names.filter((n) => /^gemini-/.test(n) && !/(tts|image|audio|live|embedding|vision|thinking|computer|robotics|learnlm|nano)/i.test(n));
+  const score = (n: string) => {
+    const v = parseFloat((n.match(/^gemini-(\d+(?:\.\d+)?)/) ?? [])[1] ?? '0');
+    let s = v * 100;
+    if (/flash/.test(n)) s += 50;
+    if (/lite/.test(n)) s -= 30;
+    if (/pro/.test(n)) s -= 10; // más lento y con menos cuota gratuita
+    if (/(preview|exp)/.test(n)) s -= 60;
+    if (/-latest$/.test(n)) s += 5;
+    if (/-\d{3}$/.test(n)) s -= 2; // versiones fijas antiguas
+    return s;
+  };
+  return usable.sort((a, b) => score(b) - score(a))[0] ?? null;
+}
 
 export interface ImagePart { mime: string; data: string } // data en base64
 export interface ChatTurn { role: 'user' | 'model'; text: string; images?: ImagePart[] }
@@ -14,6 +41,7 @@ export async function askGemini(opts: {
   turns: ChatTurn[];
   json?: boolean;
   signal?: AbortSignal;
+  retried?: boolean;
 }): Promise<string> {
   const { key, model, system, turns, json, signal } = opts;
   if (!key) throw new GeminiError('Falta la clave de Gemini. Añádela en Ajustes.');
@@ -42,7 +70,17 @@ export async function askGemini(opts: {
     try { detail = (await res.json())?.error?.message ?? ''; } catch { /* sin detalle */ }
     if (res.status === 400 && /API key/i.test(detail)) throw new GeminiError('La clave de Gemini no es válida. Revísala en Ajustes.');
     if (res.status === 403) throw new GeminiError('La clave no tiene permiso para usar Gemini. Revísala en Ajustes.');
-    if (res.status === 404) throw new GeminiError(`El modelo «${model}» no existe. Cámbialo en Ajustes.`);
+    if (res.status === 404 || /not found|not supported|is not available/i.test(detail)) {
+      // Google cambia los nombres de los modelos: se busca el mejor disponible y se reintenta
+      if (!opts.retried) {
+        const best = pickModel(await listModels(key).catch(() => []));
+        if (best && best !== model) {
+          update((d) => { d.settings.geminiModel = best; });
+          return askGemini({ ...opts, model: best, retried: true });
+        }
+      }
+      throw new GeminiError(`El modelo «${model}» no está disponible y no encontré otro. Revisa Ajustes → Modelo.`);
+    }
     if (res.status === 429) throw new GeminiError('Has llegado al límite gratuito por ahora. Prueba en un minuto.');
     throw new GeminiError(`Gemini respondió con un error (${res.status}). ${detail}`);
   }

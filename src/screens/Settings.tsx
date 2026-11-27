@@ -11,14 +11,14 @@ export default function SettingsScreen() {
   const s = state.settings;
   const set = (fn: (x: State['settings']) => void) => update((d) => fn(d.settings));
   const [showKey, setShowKey] = useState(false);
-  const [test, setTest] = useState<'' | 'busy' | 'ok' | string>('');
+  const [test, setTest] = useState<string>('');
   const fileRef = useRef<HTMLInputElement>(null);
 
   const testKey = async () => {
     setTest('busy');
     try {
       await askGemini({ key: s.geminiKey.trim(), model: s.geminiModel.trim(), system: 'Responde solo «ok».', turns: [{ role: 'user', text: 'Hola' }] });
-      setTest('ok');
+      setTest('ok:' + getState().settings.geminiModel);
     } catch (e) { setTest((e as Error).message); }
   };
 
@@ -90,12 +90,12 @@ export default function SettingsScreen() {
             <button className="btn btn-ghost" style={{ padding: '0 8px' }} onClick={() => setShowKey((v) => !v)}>{showKey ? 'Ocultar' : 'Ver'}</button>
           </span>
         </Field>
-        <Field label="Modelo" hint="Si Google cambia el nombre del modelo gratuito, ponlo aquí.">
+        <Field label="Modelo" hint="Si Google retira este modelo, la app elige sola otro disponible.">
           <input className="input" value={s.geminiModel} spellCheck={false} onChange={(e) => { setTest(''); set((x) => { x.geminiModel = e.target.value; }); }} />
         </Field>
         <button className="btn btn-outline" disabled={!s.geminiKey || test === 'busy'} onClick={testKey}>{test === 'busy' ? <span className="spinner" /> : null}Probar la conexión</button>
-        {test === 'ok' && <p className="small bold" style={{ margin: 0, color: '#15803D' }}>Funciona. Ya puedes usar el asistente.</p>}
-        {test && test !== 'ok' && test !== 'busy' && <p className="note">{test}</p>}
+        {test.startsWith('ok:') && <p className="small bold" style={{ margin: 0, color: '#15803D' }}>Funciona con el modelo {test.slice(3)}. Ya puedes usar la IA.</p>}
+        {test && !test.startsWith('ok:') && test !== 'busy' && <p className="note">{test}</p>}
       </section>
 
       <section className="card">

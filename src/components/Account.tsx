@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { resetPassword, resolveConflict, setNewPassword, signIn, signOut, signUp, syncNow, useCloud } from '../lib/cloud';
 import { fmtDay } from '../lib/trip';
 import { Field, Icon, Sheet } from '../ui';
@@ -30,7 +30,34 @@ export function AccountCard({ compact }: { compact?: boolean }) {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const run = async (fn: () => Promise<void>) => { setBusy(true); setErr(''); setMsg(''); await fn(); setBusy(false); };
+  const emailRef = useRef<HTMLInputElement>(null);
+  const passRef = useRef<HTMLInputElement>(null);
+
+  // Se leen los campos al pulsar: así funciona también con el autorrelleno del iPhone
+  const submit = async (kind: 'in' | 'up' | 'reset') => {
+    const em = (emailRef.current?.value ?? email).trim();
+    const pw = passRef.current?.value ?? password;
+    setErr(''); setMsg('');
+    if (!/^\S+@\S+\.\S+$/.test(em)) { setErr('Escribe un email válido.'); return; }
+    if (kind !== 'reset' && pw.length < 6) { setErr('La contraseña tiene que tener al menos 6 caracteres.'); return; }
+    setBusy(true);
+    try {
+      if (kind === 'in') {
+        const e2 = await signIn(em, pw);
+        if (e2) setErr(e2);
+      } else if (kind === 'up') {
+        const r = await signUp(em, pw);
+        if (r.error) setErr(r.error);
+        else if (r.needsConfirm) setMsg('Te hemos enviado un email. Ábrelo y pulsa el enlace para confirmar la cuenta. Después vuelve aquí y pulsa «Entrar».');
+      } else {
+        const e2 = await resetPassword(em);
+        if (e2) setErr(e2); else setMsg('Te hemos enviado un email para cambiar la contraseña.');
+      }
+    } catch (e) {
+      setErr((e as Error).message || 'No se pudo conectar. Revisa internet.');
+    }
+    setBusy(false);
+  };
 
   if (cloud.email) {
     const ok = cloud.status === 'idle';
@@ -65,22 +92,15 @@ export function AccountCard({ compact }: { compact?: boolean }) {
           {compact ? 'Entra y recupera tu viaje, fotos y documentos.' : 'Crea una cuenta para guardar tu viaje, fotos y documentos en la nube y tenerlos en otro móvil si pierdes este.'}
         </span>
       </div>
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); void run(async () => { const e2 = await signIn(email, password); if (e2) setErr(e2); }); }}>
-        <Field label="Email"><input className="input" type="email" autoComplete="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></Field>
-        <Field label="Contraseña" hint="Mínimo 6 caracteres."><input className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6} /></Field>
+      <form className="stack" noValidate onSubmit={(e) => { e.preventDefault(); void submit('in'); }}>
+        <Field label="Email"><input ref={emailRef} className="input" type="email" name="email" autoComplete="username" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} onInput={(e) => setEmail(e.currentTarget.value)} /></Field>
+        <Field label="Contraseña" hint="Mínimo 6 caracteres."><input ref={passRef} className="input" type="password" name="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} onInput={(e) => setPassword(e.currentTarget.value)} /></Field>
         <div className="btn-row">
-          <button className="btn btn-primary" type="submit" disabled={busy || !email || password.length < 6}>{busy ? <span className="spinner" /> : null}Entrar</button>
-          <button className="btn btn-outline" type="button" disabled={busy || !email || password.length < 6} onClick={() => run(async () => {
-            const r = await signUp(email, password);
-            if (r.error) setErr(r.error);
-            else if (r.needsConfirm) setMsg('Te hemos enviado un email. Ábrelo y pulsa el enlace para confirmar la cuenta. Después vuelve aquí y pulsa «Entrar».');
-          })}>Crear cuenta</button>
+          <button className="btn btn-primary" type="submit" disabled={busy}>{busy ? <span className="spinner" /> : null}Entrar</button>
+          <button className="btn btn-outline" type="button" disabled={busy} onClick={() => void submit('up')}>Crear cuenta</button>
         </div>
       </form>
-      <button className="btn btn-ghost" style={{ minHeight: 36, fontSize: 13 }} disabled={busy || !email} onClick={() => run(async () => {
-        const e2 = await resetPassword(email);
-        if (e2) setErr(e2); else setMsg('Te hemos enviado un email para cambiar la contraseña.');
-      })}>He olvidado la contraseña</button>
+      <button className="btn btn-ghost" style={{ minHeight: 36, fontSize: 13 }} disabled={busy} onClick={() => void submit('reset')}>He olvidado la contraseña</button>
       {msg && <p className="small bold" style={{ margin: 0, color: '#15803D', lineHeight: 1.45 }}>{msg}</p>}
       {err && <p className="note" role="alert">{err}</p>}
     </section>
