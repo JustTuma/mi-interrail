@@ -65,9 +65,8 @@ export async function askGemini(opts: {
   turns: ChatTurn[];
   json?: boolean;
   signal?: AbortSignal;
-  retried?: boolean;
+  tried?: string[]; // modelos que ya han fallado en esta consulta
   attempt?: number;
-  fellBack?: boolean;
 }): Promise<string> {
   const { key, model, system, turns, json, signal } = opts;
   if (!key) throw new GeminiError('Falta la clave de Gemini. Añádela en Ajustes.');
@@ -90,43 +89,59 @@ export async function askGemini(opts: {
     if (e instanceof GeminiError || (e as Error).name === 'AbortError') throw e;
     throw new GeminiError('No hay conexión. La IA necesita internet.');
   }
-  if (!res.ok) {
-    let detail = '';
-    try { detail = (await res.json())?.error?.message ?? ''; } catch { /* sin detalle */ }
-    if (res.status === 400 && /API key/i.test(detail)) throw new GeminiError('La clave de Gemini no es válida. Revísala en Ajustes.');
-    if (res.status === 403) throw new GeminiError('La clave no tiene permiso para usar Gemini. Revísala en Ajustes.');
-    if (res.status === 404 || /not found|not supported|is not available/i.test(detail)) {
-      // Google cambia los nombres de los modelos: se busca el mejor disponible y se reintenta
-      if (!opts.retried) {
-        const best = pickModel(await listModels(key).catch(() => []));
-        if (best && best !== model) {
-          update((d) => { d.settings.geminiModel = best; });
-          return askGemini({ ...opts, model: best, retried: true });
-        }
-      }
-      throw new GeminiError(`El modelo «${model}» no está disponible y no encontré otro. Revisa Ajustes → Modelo.`);
-    }
-    if ([500, 502, 503, 504].includes(res.status) || /overloaded|unavailable/i.test(detail)) {
-      // Saturación temporal de Google: se reintenta y, si sigue, se prueba otro modelo
-      const attempt = opts.attempt ?? 0;
-      if (attempt < 2) {
-        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
-        return askGemini({ ...opts, attempt: attempt + 1 });
-      }
-      if (!opts.fellBack) {
-        const others = (await listModels(key).catch(() => [])).filter((m) => m !== model);
-        const alt = pickModel(others);
-        if (alt) return askGemini({ ...opts, model: alt, attempt: 0, fellBack: true, retried: true });
-      }
-      throw new GeminiError(`Gemini está saturado ahora mismo (error ${res.status}). Es un problema de Google, no de tu clave: prueba en unos minutos.`);
-    }
-    if (res.status === 429) throw new GeminiError('Has llegado al límite gratuito por ahora. Prueba en un minuto.');
-    throw new GeminiError(`Gemini respondió con un error (${res.status}). ${detail}`);
+
+  if (res.ok) {
+    const data = await res.json();
+    const text: string = data?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? '').join('') ?? '';
+    if (!text) throw new GeminiError('Gemini no devolvió respuesta. Prueba a reformular.');
+    // Si ha funcionado con otro modelo, se queda como el modelo por defecto
+    if (opts.tried?.length && getState().settings.geminiModel !== model) update((d) => { d.settings.geminiModel = model; });
+    return text;
   }
-  const data = await res.json();
-  const text: string = data?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? '').join('') ?? '';
-  if (!text) throw new GeminiError('Gemini no devolvió respuesta. Prueba a reformular.');
-  return text;
+
+  let err: { message?: string; details?: unknown[] } = {};
+  try { err = (await res.json())?.error ?? {}; } catch { /* sin detalle */ }
+  const detail = err.message ?? '';
+  const status = res.status;
+  if (status === 400 && /API key/i.test(detail)) throw new GeminiError('La clave de Gemini no es válida. Revísala en Ajustes.');
+  if (status === 403) throw new GeminiError('La clave no tiene permiso para usar Gemini. Revísala en Ajustes.');
+
+  const tried = [...(opts.tried ?? []), model];
+  const tryAnother = async (reason: string): Promise<string> => {
+    // Cada modelo tiene su propia cuota y su propia carga: se prueba el siguiente mejor
+    if (tried.length < 4) {
+      const alt = pickModel((await listModels(key).catch(() => [])).filter((m) => !tried.includes(m)));
+      if (alt) return askGemini({ ...opts, model: alt, tried, attempt: 0 });
+    }
+    throw new GeminiError(reason);
+  };
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  if (status === 404 || /not found|not supported|is not available/i.test(detail)) {
+    return tryAnother(`El modelo «${model}» no está disponible y no encontré otro. Revisa Ajustes → Modelo.`);
+  }
+  if (status === 429) {
+    const raw = detail + ' ' + JSON.stringify(err.details ?? '');
+    const noFreeQuota = /limit:\s*0\b/.test(raw);
+    const perDay = /PerDay/i.test(raw);
+    const delayMatch = raw.match(/retry in ([\d.]+)s/i) ?? raw.match(/"retryDelay":"(\d+)s"/);
+    const delay = delayMatch ? Math.ceil(parseFloat(delayMatch[1])) : 0;
+    if (noFreeQuota) return tryAnother('Ningún modelo de tu clave tiene cuota gratuita disponible. Revisa tu clave en aistudio.google.com.');
+    if (perDay) return tryAnother('Has gastado la cuota gratuita de hoy. Vuelve a probar mañana.');
+    if ((opts.attempt ?? 0) < 1 && delay > 0 && delay <= 12) {
+      await wait(delay * 1000);
+      return askGemini({ ...opts, attempt: 1 });
+    }
+    return tryAnother(`Has hecho muchas consultas seguidas. Espera ${delay > 0 ? delay + ' segundos' : 'un minuto'} y vuelve a probar.`);
+  }
+  if ([500, 502, 503, 504].includes(status) || /overloaded|unavailable/i.test(detail)) {
+    if ((opts.attempt ?? 0) < 1) {
+      await wait(2000);
+      return askGemini({ ...opts, attempt: 1 });
+    }
+    return tryAnother(`Gemini está saturado ahora mismo (error ${status}). Es un problema de Google, no de tu clave: prueba en unos minutos.`);
+  }
+  throw new GeminiError(`Gemini respondió con un error (${status}). ${detail}`);
 }
 
 /** Atajo: pregunta usando la clave y el modelo de Ajustes. */
