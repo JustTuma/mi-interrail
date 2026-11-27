@@ -97,10 +97,10 @@ export default function Home() {
 
       <div className="grid2">
         <a href="#/pase" className="card" style={{ padding: 16, gap: 8, textDecoration: 'none', color: 'inherit' }}>
-          <span className="xs bold muted">Días de pase</span>
+          <span className="xs bold muted">{pass.continuous ? 'Pase continuo' : 'Días de pase'}</span>
           <span style={{ fontFamily: 'var(--display)', fontSize: 28, fontWeight: 700, lineHeight: 1 }}>{pass.used}<span style={{ fontSize: 16, color: '#5B636B' }}> / {pass.total}</span></span>
           <Segments used={pass.used} next planned={pass.planned} total={pass.total} />
-          <span className="xs muted">{pass.over ? `Te faltan ${pass.legs.length - pass.total} días` : `${pass.planned} planificados`}</span>
+          <span className="xs muted">{pass.continuous ? (pass.validity ? `Vale hasta el ${fmtDay(pass.validity.end)}` : 'trenes') : pass.over ? `Te faltan ${pass.legs.length - pass.total} días` : `${pass.planned} planificados`}</span>
         </a>
         <a href="#/gastos" className="card" style={{ padding: 16, gap: 8, textDecoration: 'none', color: 'inherit' }}>
           <span className="xs bold muted">Gastado</span>

@@ -74,10 +74,13 @@ export interface PackItem { id: string; label: string; cat: string; done: boolea
 export interface Settings {
   tripName: string;
   homeCity: CityKey | null;
-  passDays: number;
-  passMonths: number;
+  passType: 'flexi' | 'continuo';
+  passDays: number; // flexi: días de viaje; continuo: días de validez
+  passMonths: number; // flexi: periodo en meses
   passClass: '1ª' | '2ª';
-  passStart: string;
+  passStart: string; // primer día de validez (vacío: el primer tren de la ruta)
+  passAge: 'Joven' | 'Adulto' | 'Senior';
+  passHolder: string;
   includeReturn: boolean;
   budget: number;
   geminiKey: string;
@@ -140,10 +143,13 @@ export function defaultSettings(): Settings {
   return {
     tripName: 'Mi Interrail',
     homeCity: 'MAD',
+    passType: 'flexi',
     passDays: 10,
     passMonths: 2,
     passClass: '2ª',
     passStart: '',
+    passAge: 'Adulto',
+    passHolder: '',
     includeReturn: true,
     budget: 1500,
     geminiKey: '',

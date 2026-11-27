@@ -4,6 +4,8 @@ import { getState, replaceState, resetAll, update, useStore, type State } from '
 import { askGemini, listModels, pickModel } from '../lib/gemini';
 import { Back, Field, Icon } from '../ui';
 import { AccountCard } from '../components/Account';
+import { PassEditor } from './Pass';
+import { passLabel } from '../lib/trip';
 import { forgetSync, signOut } from '../lib/cloud';
 
 export default function SettingsScreen() {
@@ -11,6 +13,7 @@ export default function SettingsScreen() {
   const s = state.settings;
   const set = (fn: (x: State['settings']) => void) => update((d) => fn(d.settings));
   const [showKey, setShowKey] = useState(false);
+  const [editPass, setEditPass] = useState(false);
   const [test, setTest] = useState<string>('');
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -78,18 +81,15 @@ export default function SettingsScreen() {
 
       <section className="card">
         <h2 className="h2">Pase Interrail</h2>
-        <div className="grid2">
-          <Field label="Días de viaje">
-            <select className="select" value={s.passDays} onChange={(e) => set((x) => { x.passDays = +e.target.value; x.passMonths = +e.target.value >= 10 ? 2 : 1; })}>
-              {[4, 5, 7, 10, 15].map((d) => <option key={d} value={d}>{d} días</option>)}
-            </select>
-          </Field>
-          <Field label="Clase">
-            <select className="select" value={s.passClass} onChange={(e) => set((x) => { x.passClass = e.target.value as '1ª' | '2ª'; })}><option>2ª</option><option>1ª</option></select>
-          </Field>
+        <div className="row between">
+          <div className="stack" style={{ gap: 2 }}>
+            <span style={{ fontSize: 15, fontWeight: 600 }}>{passLabel(s)}</span>
+            <span className="small muted">{s.passClass} clase · {s.passAge}</span>
+          </div>
+          <button className="btn btn-outline" style={{ minHeight: 40 }} onClick={() => setEditPass(true)}><Icon name="edit" size={16} />Editar</button>
         </div>
-        <p className="hint">Periodo: {s.passMonths} {s.passMonths === 1 ? 'mes' : 'meses'}.</p>
       </section>
+      {editPass && <PassEditor onClose={() => setEditPass(false)} />}
 
       <section className="card">
         <h2 className="h2">Asistente con IA (Gemini)</h2>

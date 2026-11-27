@@ -3,7 +3,7 @@ import { CITIES, CITY, fastestPath, fitFrame, type CityKey } from '../data/europ
 import { getState, update, useStore } from '../store';
 import { askGemini, type ChatTurn } from '../lib/gemini';
 import { applyRoute, defaultStart } from '../lib/route';
-import { fmtMoney, recommendPass, todayISO, tripLegs } from '../lib/trip';
+import { fmtMoney, passLabel, recommendPass, todayISO, tripLegs } from '../lib/trip';
 import MapView from '../components/MapView';
 import { Back, Icon, go } from '../ui';
 
@@ -17,7 +17,7 @@ function systemPrompt(): string {
   const route = s.stops.map((x) => `${x.name} (${x.nights} noches desde ${x.arrive})`).join(' → ') || 'sin ruta todavía';
   return [
     'Eres el asistente de viaje de una app personal de Interrail. Respondes siempre en español de España, claro y breve.',
-    'El viajero tiene un pase Interrail Global de ' + s.settings.passDays + ' días en ' + s.settings.passMonths + ' meses, ' + s.settings.passClass + ' clase.',
+    'El viajero tiene un pase Interrail Global de ' + passLabel(s.settings) + ', ' + s.settings.passClass + ' clase' + (s.settings.passType === 'flexi' ? ' (cada día con tren gasta un día del pase).' : ' (continuo: trenes ilimitados mientras sea válido).'),
     'Vive en ' + (s.settings.homeCity ? CITY[s.settings.homeCity].name : 'España') + '. Presupuesto total: ' + s.settings.budget + ' €.',
     'Ruta actual: ' + route + '.',
     'Cuando hables de trenes, recuerda que los horarios y la necesidad de reserva hay que comprobarlos en Rail Planner o en la web del operador. No inventes precios exactos: da rangos aproximados.'
@@ -85,7 +85,7 @@ export default function Assistant() {
       ...state.stops.map((s, i) => `${i + 1}. ${s.name}: llega ${s.arrive}, ${s.nights} noches, alojamiento ${s.lodging.booked ? 'reservado' : 'sin reservar'}`),
       'Trenes:',
       ...legs.map((l) => `- ${l.date} ${l.from.name} → ${l.to.name}: ${l.hours ? '≈' + l.hours.toFixed(1) + ' h' : 'horas desconocidas'}${l.via.length ? ' vía ' + l.via.join(', ') : ''}; reserva: ${l.leg ? l.leg.reservation : l.needsRes ? 'probable' : 'no'}`),
-      `Días de tren: ${legs.length} de ${state.settings.passDays} del pase. Presupuesto: ${state.settings.budget} €.`
+      `Días de tren: ${legs.length}. Pase: ${passLabel(state.settings)}. Presupuesto: ${state.settings.budget} €.`
     ].join('\n');
     const turns: ChatTurn[] = [...chat, { role: 'user', text: 'Revisa mi ruta' }];
     setChat(turns); setError(''); setLoading('chat');

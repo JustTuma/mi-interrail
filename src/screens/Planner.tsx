@@ -73,7 +73,7 @@ export default function Planner() {
           <div><dt className="label">En tren</dt><dd className="big" style={{ fontSize: 24 }}>≈ {Math.round(hours)} h</dd><dd className="xs" style={{ color: '#A8B0B8' }}>sin la vuelta</dd></div>
           <div><dt className="label">Con reserva</dt><dd className="mono bold" style={{ fontSize: 24 }}>{legs.filter((l) => l.res).length}</dd><dd className="xs" style={{ color: '#A8B0B8' }}>trayectos</dd></div>
           <div><dt className="label">Pase ideal</dt><dd style={{ fontFamily: 'var(--display)', fontSize: 17, fontWeight: 700, lineHeight: 1.2 }}>{recommendPass(days)}</dd>
-            {days > state.settings.passDays && <dd className="xs" style={{ color: '#FFB020' }}>Tu pase tiene {state.settings.passDays} días</dd>}</div>
+            {state.settings.passType === 'flexi' && days > state.settings.passDays && <dd className="xs" style={{ color: '#FFB020' }}>Tu pase tiene {state.settings.passDays} días</dd>}</div>
         </dl>
       </section>
 
