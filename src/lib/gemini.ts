@@ -2,10 +2,34 @@
 // La clave la pone el usuario en Ajustes y se guarda solo en su móvil.
 import { getState, update } from '../store';
 
+/** fetch con límite de tiempo: en el móvil una conexión mala puede quedarse colgada para siempre. */
+async function fetchWithTimeout(url: string, init: RequestInit, ms: number, outer?: AbortSignal): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(new DOMException('timeout', 'TimeoutError')), ms);
+  const onOuter = () => ctrl.abort(outer?.reason);
+  outer?.addEventListener('abort', onOuter);
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } catch (e) {
+    if (outer?.aborted) throw e;
+    if (ctrl.signal.aborted) throw new GeminiError(`Gemini no respondió en ${Math.round(ms / 1000)} segundos. Revisa la conexión y prueba otra vez.`);
+    throw new GeminiError('No hay conexión. La IA necesita internet.');
+  } finally {
+    clearTimeout(timer);
+    outer?.removeEventListener('abort', onOuter);
+  }
+}
+
 /** Modelos de tu clave que sirven para generar texto. */
 export async function listModels(key: string): Promise<string[]> {
-  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': key } });
-  if (!res.ok) throw new GeminiError('No se pudo consultar la lista de modelos.');
+  const res = await fetchWithTimeout('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': key } }, 20000);
+  if (!res.ok) {
+    let detail = '';
+    try { detail = (await res.json())?.error?.message ?? ''; } catch { /* sin detalle */ }
+    if (/API key/i.test(detail) || res.status === 400) throw new GeminiError('La clave de Gemini no es válida. Revísala en Ajustes.');
+    if (res.status === 403) throw new GeminiError('La clave no tiene permiso para usar Gemini. Revísala en Ajustes.');
+    throw new GeminiError(`No se pudo consultar la lista de modelos (${res.status}).`);
+  }
   const data = await res.json();
   return (data.models ?? [])
     .filter((m: { supportedGenerationMethods?: string[] }) => m.supportedGenerationMethods?.includes('generateContent'))
@@ -42,15 +66,16 @@ export async function askGemini(opts: {
   json?: boolean;
   signal?: AbortSignal;
   retried?: boolean;
+  attempt?: number;
+  fellBack?: boolean;
 }): Promise<string> {
   const { key, model, system, turns, json, signal } = opts;
   if (!key) throw new GeminiError('Falta la clave de Gemini. Añádela en Ajustes.');
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   let res: Response;
   try {
-    res = await fetch(url, {
+    res = await fetchWithTimeout(url, {
       method: 'POST',
-      signal,
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
@@ -60,9 +85,9 @@ export async function askGemini(opts: {
         })),
         generationConfig: json ? { responseMimeType: 'application/json', temperature: 0.4 } : { temperature: 0.7 }
       })
-    });
+    }, turns.some((t) => t.images?.length) ? 90000 : 60000, signal);
   } catch (e) {
-    if ((e as Error).name === 'AbortError') throw e;
+    if (e instanceof GeminiError || (e as Error).name === 'AbortError') throw e;
     throw new GeminiError('No hay conexión. La IA necesita internet.');
   }
   if (!res.ok) {
@@ -80,6 +105,20 @@ export async function askGemini(opts: {
         }
       }
       throw new GeminiError(`El modelo «${model}» no está disponible y no encontré otro. Revisa Ajustes → Modelo.`);
+    }
+    if ([500, 502, 503, 504].includes(res.status) || /overloaded|unavailable/i.test(detail)) {
+      // Saturación temporal de Google: se reintenta y, si sigue, se prueba otro modelo
+      const attempt = opts.attempt ?? 0;
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        return askGemini({ ...opts, attempt: attempt + 1 });
+      }
+      if (!opts.fellBack) {
+        const others = (await listModels(key).catch(() => [])).filter((m) => m !== model);
+        const alt = pickModel(others);
+        if (alt) return askGemini({ ...opts, model: alt, attempt: 0, fellBack: true, retried: true });
+      }
+      throw new GeminiError(`Gemini está saturado ahora mismo (error ${res.status}). Es un problema de Google, no de tu clave: prueba en unos minutos.`);
     }
     if (res.status === 429) throw new GeminiError('Has llegado al límite gratuito por ahora. Prueba en un minuto.');
     throw new GeminiError(`Gemini respondió con un error (${res.status}). ${detail}`);

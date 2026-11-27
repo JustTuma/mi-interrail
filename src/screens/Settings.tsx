@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { CITIES, CURRENCY_INFO, type CityKey } from '../data/europe';
 import { getState, replaceState, resetAll, update, useStore, type State } from '../store';
-import { askGemini } from '../lib/gemini';
+import { askGemini, listModels, pickModel } from '../lib/gemini';
 import { Back, Field, Icon } from '../ui';
 import { AccountCard } from '../components/Account';
 import { forgetSync, signOut } from '../lib/cloud';
@@ -14,10 +14,22 @@ export default function SettingsScreen() {
   const [test, setTest] = useState<string>('');
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const [models, setModels] = useState<string[]>([]);
   const testKey = async () => {
-    setTest('busy');
+    const key = s.geminiKey.trim();
     try {
-      await askGemini({ key: s.geminiKey.trim(), model: s.geminiModel.trim(), system: 'Responde solo «ok».', turns: [{ role: 'user', text: 'Hola' }] });
+      setTest('busy:Comprobando la clave…');
+      const list = await listModels(key);
+      setModels(list);
+      let model = s.geminiModel.trim();
+      if (!list.includes(model)) {
+        const best = pickModel(list);
+        if (!best) { setTest('Tu clave funciona, pero no tiene ningún modelo de texto disponible.'); return; }
+        model = best;
+        set((x) => { x.geminiModel = best; });
+      }
+      setTest(`busy:Probando ${model}…`);
+      await askGemini({ key, model, system: 'Responde solo «ok».', turns: [{ role: 'user', text: 'Hola' }] });
       setTest('ok:' + getState().settings.geminiModel);
     } catch (e) { setTest((e as Error).message); }
   };
@@ -91,11 +103,18 @@ export default function SettingsScreen() {
           </span>
         </Field>
         <Field label="Modelo" hint="Si Google retira este modelo, la app elige sola otro disponible.">
-          <input className="input" value={s.geminiModel} spellCheck={false} onChange={(e) => { setTest(''); set((x) => { x.geminiModel = e.target.value; }); }} />
+          {models.length ? (
+            <select className="select" value={s.geminiModel} onChange={(e) => { setTest(''); set((x) => { x.geminiModel = e.target.value; }); }}>
+              {!models.includes(s.geminiModel) && <option value={s.geminiModel}>{s.geminiModel}</option>}
+              {models.filter((m) => m.startsWith('gemini')).map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+          ) : (
+            <input className="input" value={s.geminiModel} spellCheck={false} onChange={(e) => { setTest(''); set((x) => { x.geminiModel = e.target.value; }); }} />
+          )}
         </Field>
-        <button className="btn btn-outline" disabled={!s.geminiKey || test === 'busy'} onClick={testKey}>{test === 'busy' ? <span className="spinner" /> : null}Probar la conexión</button>
+        <button className="btn btn-outline" disabled={!s.geminiKey || test.startsWith('busy')} onClick={testKey}>{test.startsWith('busy') ? <><span className="spinner" />{test.slice(5)}</> : 'Probar la conexión'}</button>
         {test.startsWith('ok:') && <p className="small bold" style={{ margin: 0, color: '#15803D' }}>Funciona con el modelo {test.slice(3)}. Ya puedes usar la IA.</p>}
-        {test && !test.startsWith('ok:') && test !== 'busy' && <p className="note">{test}</p>}
+        {test && !test.startsWith('ok:') && !test.startsWith('busy') && <p className="note">{test}</p>}
       </section>
 
       <section className="card">
