@@ -36,15 +36,15 @@ export async function listModels(key: string): Promise<string[]> {
     .map((m: { name: string }) => m.name.replace(/^models\//, ''));
 }
 
-/** Elige el mejor modelo rápido de uso general (Flash estable y lo más nuevo posible). */
+/** Elige el mejor modelo para la app: rápido, estable y con cuota gratuita (Flash-Lite lo más nuevo posible). */
 export function pickModel(names: string[]): string | null {
   const usable = names.filter((n) => /^gemini-/.test(n) && !/(tts|image|audio|live|embedding|vision|thinking|computer|robotics|learnlm|nano)/i.test(n));
   const score = (n: string) => {
     const v = parseFloat((n.match(/^gemini-(\d+(?:\.\d+)?)/) ?? [])[1] ?? '0');
     let s = v * 100;
-    if (/flash/.test(n)) s += 50;
-    if (/lite/.test(n)) s -= 30;
-    if (/pro/.test(n)) s -= 10; // más lento y con menos cuota gratuita
+    if (/flash/.test(n)) s += 40;
+    if (/lite/.test(n)) s += 60; // más rápidos y con mucha más cuota gratuita
+    if (/pro/.test(n)) s -= 80; // más lentos y con poca cuota gratuita
     if (/(preview|exp)/.test(n)) s -= 60;
     if (/-latest$/.test(n)) s += 5;
     if (/-\d{3}$/.test(n)) s -= 2; // versiones fijas antiguas
@@ -58,6 +58,21 @@ export interface ChatTurn { role: 'user' | 'model'; text: string; images?: Image
 
 export class GeminiError extends Error {}
 
+function humanDelay(raw: string): string {
+  const m = raw.match(/retry in ((?:\d+h)?(?:\d+m)?(?:[\d.]+s)?)/i);
+  if (!m || !m[1]) return '';
+  const h = +(m[1].match(/(\d+)h/)?.[1] ?? 0);
+  const min = +(m[1].match(/(\d+)m/)?.[1] ?? 0);
+  const sec = Math.ceil(parseFloat(m[1].match(/([\d.]+)s/)?.[1] ?? '0'));
+  if (h) return `${h} h${min ? ' ' + min + ' min' : ''}`;
+  if (min) return `${min} min`;
+  return `${sec} segundos`;
+}
+
+/**
+ * Consulta a Gemini con la Interactions API (la que Google recomienda para cuentas nuevas).
+ * Con store:false Google no guarda la conversación.
+ */
 export async function askGemini(opts: {
   key: string;
   model: string;
@@ -67,23 +82,32 @@ export async function askGemini(opts: {
   signal?: AbortSignal;
   tried?: string[]; // modelos que ya han fallado en esta consulta
   attempt?: number;
+  noThinking?: boolean;
 }): Promise<string> {
   const { key, model, system, turns, json, signal } = opts;
   if (!key) throw new GeminiError('Falta la clave de Gemini. Añádela en Ajustes.');
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const input = turns.map((t) => ({
+    type: t.role === 'user' ? 'user_input' : 'model_output',
+    content: [
+      ...(t.images ?? []).map((im) => ({ type: 'image', data: im.data, mime_type: im.mime })),
+      { type: 'text', text: t.text }
+    ]
+  }));
+  const body: Record<string, unknown> = {
+    model,
+    store: false,
+    system_instruction: system,
+    input,
+    generation_config: opts.noThinking ? { temperature: json ? 0.4 : 0.7 } : { temperature: json ? 0.4 : 0.7, thinking_level: 'low' }
+  };
+  if (json) body.response_format = { type: 'text', mime_type: 'application/json' };
+
   let res: Response;
   try {
-    res = await fetchWithTimeout(url, {
+    res = await fetchWithTimeout('https://generativelanguage.googleapis.com/v1beta/interactions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: turns.map((t) => ({
-          role: t.role,
-          parts: [...(t.images ?? []).map((im) => ({ inlineData: { mimeType: im.mime, data: im.data } })), { text: t.text }]
-        })),
-        generationConfig: json ? { responseMimeType: 'application/json', temperature: 0.4 } : { temperature: 0.7 }
-      })
+      body: JSON.stringify(body)
     }, turns.some((t) => t.images?.length) ? 90000 : 60000, signal);
   } catch (e) {
     if (e instanceof GeminiError || (e as Error).name === 'AbortError') throw e;
@@ -92,47 +116,51 @@ export async function askGemini(opts: {
 
   if (res.ok) {
     const data = await res.json();
-    const text: string = data?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? '').join('') ?? '';
+    const text: string = (data?.steps ?? [])
+      .filter((st: { type?: string }) => st.type === 'model_output')
+      .flatMap((st: { content?: { type?: string; text?: string }[] }) => st.content ?? [])
+      .filter((c: { type?: string }) => c.type === 'text')
+      .map((c: { text?: string }) => c.text ?? '')
+      .join('');
     if (!text) throw new GeminiError('Gemini no devolvió respuesta. Prueba a reformular.');
     // Si ha funcionado con otro modelo, se queda como el modelo por defecto
     if (opts.tried?.length && getState().settings.geminiModel !== model) update((d) => { d.settings.geminiModel = model; });
     return text;
   }
 
-  let err: { message?: string; details?: unknown[] } = {};
+  let err: { message?: string; code?: unknown; details?: unknown[] } = {};
   try { err = (await res.json())?.error ?? {}; } catch { /* sin detalle */ }
   const detail = err.message ?? '';
+  const raw = detail + ' ' + JSON.stringify(err.details ?? '');
   const status = res.status;
-  if (status === 400 && /API key/i.test(detail)) throw new GeminiError('La clave de Gemini no es válida. Revísala en Ajustes.');
-  if (status === 403) throw new GeminiError('La clave no tiene permiso para usar Gemini. Revísala en Ajustes.');
+  if (/API key/i.test(detail) && (status === 400 || status === 401)) throw new GeminiError('La clave de Gemini no es válida. Revísala en Ajustes.');
+  if (status === 401 || status === 403) throw new GeminiError('La clave no tiene permiso para usar Gemini. Revísala en Ajustes.');
+  if (status === 400 && /thinking/i.test(detail) && !opts.noThinking) return askGemini({ ...opts, noThinking: true });
 
   const tried = [...(opts.tried ?? []), model];
   const tryAnother = async (reason: string): Promise<string> => {
     // Cada modelo tiene su propia cuota y su propia carga: se prueba el siguiente mejor
     if (tried.length < 4) {
       const alt = pickModel((await listModels(key).catch(() => [])).filter((m) => !tried.includes(m)));
-      if (alt) return askGemini({ ...opts, model: alt, tried, attempt: 0 });
+      if (alt) return askGemini({ ...opts, model: alt, tried, attempt: 0, noThinking: false });
     }
     throw new GeminiError(reason);
   };
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-  if (status === 404 || /not found|not supported|is not available/i.test(detail)) {
+  if (status === 404 || /not found|no longer available|not supported|is not available/i.test(detail)) {
     return tryAnother(`El modelo «${model}» no está disponible y no encontré otro. Revisa Ajustes → Modelo.`);
   }
   if (status === 429) {
-    const raw = detail + ' ' + JSON.stringify(err.details ?? '');
-    const noFreeQuota = /limit:\s*0\b/.test(raw);
-    const perDay = /PerDay/i.test(raw);
-    const delayMatch = raw.match(/retry in ([\d.]+)s/i) ?? raw.match(/"retryDelay":"(\d+)s"/);
-    const delay = delayMatch ? Math.ceil(parseFloat(delayMatch[1])) : 0;
-    if (noFreeQuota) return tryAnother('Ningún modelo de tu clave tiene cuota gratuita disponible. Revisa tu clave en aistudio.google.com.');
-    if (perDay) return tryAnother('Has gastado la cuota gratuita de hoy. Vuelve a probar mañana.');
-    if ((opts.attempt ?? 0) < 1 && delay > 0 && delay <= 12) {
-      await wait(delay * 1000);
+    const when = humanDelay(raw);
+    if (/limit:\s*0\b/.test(raw)) return tryAnother('Ningún modelo de tu clave tiene cuota gratuita disponible. Revisa tu clave en aistudio.google.com.');
+    if (/per\s*day/i.test(raw)) return tryAnother(`Has gastado las consultas gratis de hoy${when ? ': vuelve a probar en ' + when : ''}.`);
+    const secs = /^\d+ segundos$/.test(when) ? parseInt(when) : 0;
+    if ((opts.attempt ?? 0) < 1 && secs > 0 && secs <= 12) {
+      await wait(secs * 1000);
       return askGemini({ ...opts, attempt: 1 });
     }
-    return tryAnother(`Has hecho muchas consultas seguidas. Espera ${delay > 0 ? delay + ' segundos' : 'un minuto'} y vuelve a probar.`);
+    return tryAnother(`Has hecho muchas consultas seguidas. Espera ${when || 'un minuto'} y vuelve a probar.`);
   }
   if ([500, 502, 503, 504].includes(status) || /overloaded|unavailable/i.test(detail)) {
     if ((opts.attempt ?? 0) < 1) {

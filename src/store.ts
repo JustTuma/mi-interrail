@@ -84,6 +84,7 @@ export interface Settings {
   geminiModel: string;
   rates: Record<string, number>;
   ratesUpdated: string | null;
+  modelMigrated?: boolean;
 }
 
 export interface State {
@@ -146,7 +147,7 @@ export function defaultSettings(): Settings {
     includeReturn: true,
     budget: 1500,
     geminiKey: '',
-    geminiModel: 'gemini-2.5-flash',
+    geminiModel: 'gemini-3.5-flash-lite',
     rates: { ...DEFAULT_RATES },
     ratesUpdated: null
   };
@@ -198,7 +199,10 @@ function load(): State {
     if (raw) {
       const parsed = JSON.parse(raw) as State;
       const base = baseState();
-      return { ...base, ...parsed, settings: { ...base.settings, ...parsed.settings } };
+      const settings = { ...base.settings, ...parsed.settings };
+      // Los primeros modelos que usaba la app ya no sirven para cuentas nuevas o tienen poca cuota
+      if (!settings.modelMigrated) { settings.geminiModel = 'gemini-3.5-flash-lite'; settings.modelMigrated = true; }
+      return { ...base, ...parsed, settings };
     }
   } catch { /* sin datos */ }
   return baseState();
