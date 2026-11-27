@@ -121,7 +121,7 @@ img { max-width: 100%; display: block; }
 
 /* Formularios */
 .field { display: flex; flex-direction: column; gap: 6px; }
-.field > span, .field-label { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.field > span:first-child, .field-label { font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .input, .select, .textarea { width: 100%; min-height: 48px; border: 1.5px solid var(--line-2); border-radius: 12px; padding: 0 14px; background: #F7F8F7; font-size: 16px; color: var(--ink); }
 .textarea { padding: 12px 14px; min-height: 96px; resize: vertical; line-height: 1.45; }
 .input:focus, .select:focus, .textarea:focus { outline: none; border-color: var(--ink); background: #fff; }

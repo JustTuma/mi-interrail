@@ -210,18 +210,24 @@ function save() {
 
 export function getState(): State { return state; }
 
+let changeListener: (() => void) | null = null;
+/** La nube se entera de cada cambio local para subirlo. */
+export function setChangeListener(fn: () => void) { changeListener = fn; }
+
 export function update(fn: (draft: State) => void) {
   const draft = structuredClone(state);
   fn(draft);
   state = draft;
   save();
   listeners.forEach((l) => l());
+  changeListener?.();
 }
 
-export function replaceState(next: State) {
+export function replaceState(next: State, fromCloud = false) {
   state = { ...baseState(), ...next, settings: { ...defaultSettings(), ...next.settings } };
   save();
   listeners.forEach((l) => l());
+  if (!fromCloud) changeListener?.();
 }
 
 export function resetAll() {

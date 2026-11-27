@@ -1,20 +1,28 @@
 import { del, get, set } from 'idb-keyval';
 import { uid } from '../store';
+import { downloadFile, queueDelete, queueUpload } from './cloud';
 
 // Los archivos (fotos, PDFs) se guardan en IndexedDB del propio móvil, así funcionan sin conexión.
 
 export async function saveFile(blob: Blob): Promise<string> {
   const id = uid();
   await set(`file:${id}`, blob);
+  queueUpload(id);
   return id;
 }
 
 export async function loadFile(id: string): Promise<Blob | undefined> {
-  return get(`file:${id}`);
+  const local = await get<Blob>(`file:${id}`);
+  if (local) return local;
+  // No está en este móvil: se baja de la nube y se guarda para usarlo sin conexión
+  const remote = await downloadFile(id);
+  if (remote) { await set(`file:${id}`, remote); return remote; }
+  return undefined;
 }
 
 export async function deleteFile(id: string): Promise<void> {
   await del(`file:${id}`);
+  queueDelete(id);
   const url = urlCache.get(id);
   if (url) { URL.revokeObjectURL(url); urlCache.delete(id); }
 }

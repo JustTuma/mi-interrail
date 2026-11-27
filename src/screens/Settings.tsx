@@ -3,6 +3,8 @@ import { CITIES, CURRENCY_INFO, type CityKey } from '../data/europe';
 import { getState, replaceState, resetAll, update, useStore, type State } from '../store';
 import { askGemini } from '../lib/gemini';
 import { Back, Field, Icon } from '../ui';
+import { AccountCard } from '../components/Account';
+import { forgetSync, signOut } from '../lib/cloud';
 
 export default function SettingsScreen() {
   const state = useStore();
@@ -43,6 +45,8 @@ export default function SettingsScreen() {
     <main className="screen">
       <Back to="inicio" label="Inicio" />
       <header className="header"><h1 className="h1">Ajustes</h1></header>
+
+      <AccountCard />
 
       <section className="card">
         <h2 className="h2">Tu viaje</h2>
@@ -126,8 +130,8 @@ export default function SettingsScreen() {
         <input ref={fileRef} type="file" accept="application/json,.json" className="sr-only" onChange={(e) => importData(e.target.files?.[0])} />
       </section>
 
-      <button className="btn btn-danger" onClick={() => { if (confirm('¿Borrar todos los datos de la app en este móvil? No se puede deshacer.')) { resetAll(); location.hash = '#/'; } }}>
-        <Icon name="trash" size={18} />Borrar todo y empezar de cero
+      <button className="btn btn-danger" onClick={async () => { if (confirm('¿Borrar todos los datos de la app en este móvil? Se cerrará la sesión; lo que haya en la nube no se borra.')) { await signOut(); forgetSync(); resetAll(); location.hash = '#/'; } }}>
+        <Icon name="trash" size={18} />Borrar los datos de este móvil
       </button>
     </main>
   );

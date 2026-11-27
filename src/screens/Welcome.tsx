@@ -1,5 +1,6 @@
 import { update, exampleStops } from '../store';
 import { go } from '../ui';
+import { AccountCard } from '../components/Account';
 
 export default function Welcome() {
   const start = (example: boolean) => {
@@ -10,7 +11,7 @@ export default function Welcome() {
     go(example ? 'inicio' : 'ruta');
   };
   return (
-    <main className="screen" style={{ justifyContent: 'center', paddingBottom: 40 }}>
+    <main className="screen" style={{ justifyContent: 'center', paddingBottom: 40, paddingTop: 'calc(var(--safe-top) + 48px)' }}>
       <img src="./icon-192.png" alt="" width={72} height={72} style={{ borderRadius: 18 }} />
       <header className="header">
         <p className="eyebrow accent">Tu viaje en tren por Europa</p>
@@ -22,6 +23,7 @@ export default function Welcome() {
         <button className="btn btn-outline" onClick={() => start(false)}>Empezar de cero</button>
         <p className="hint">La ruta de ejemplo va de Madrid a Budapest en julio de 2027. Puedes cambiarla o borrarla cuando quieras.</p>
       </div>
+      <AccountCard compact />
     </main>
   );
 }

@@ -12,6 +12,7 @@ import Docs from './screens/Docs';
 import Diary from './screens/Diary';
 import Packing from './screens/Packing';
 import SettingsScreen from './screens/Settings';
+import { CloudPrompts } from './components/Account';
 
 const TAB_OF: Record<string, string> = {
   inicio: 'inicio', ruta: 'ruta', parada: 'ruta', ciudad: 'ruta', planificar: 'ruta', asistente: 'ruta',
@@ -22,7 +23,7 @@ export default function App() {
   const state = useStore();
   const [page, param] = useRoute();
 
-  if (!state.started) return <div className="app"><Welcome /></div>;
+  if (!state.started) return <div className="app"><Welcome /><CloudPrompts /></div>;
 
   let screen;
   switch (page) {
@@ -44,6 +45,7 @@ export default function App() {
     <div className="app">
       {screen}
       <TabBar active={TAB_OF[page] ?? 'inicio'} />
+      <CloudPrompts />
     </div>
   );
 }
